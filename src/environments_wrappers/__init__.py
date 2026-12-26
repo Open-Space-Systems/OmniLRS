@@ -96,6 +96,11 @@ def startSim(cfg: dict):
         # Kit's import-stat cache retains exception tracebacks from missing paths.
         # Opt-in experiment: ordinary uncached stat semantics, no GC suppression.
         launch_config["extra_args"] = ["--/app/extensions/pathStatCacheEnabled=false"]
+    capture_size = os.getenv("OMNILRS_GUI_CAPTURE_SIZE", "")
+    if capture_size and not renderer_cfg.headless:
+        # Demo capture only (research/docker/docker-compose.capture-gui.yml): a bare viewport window.
+        width, height = (int(v) for v in capture_size.lower().split("x"))
+        launch_config.update(width=width, height=height, window_width=width, window_height=height, hide_ui=True)
     experience = ""
     experience_profile = os.getenv("OMNILRS_SELECTED_EXPERIENCE", "default")
     if experience_profile != "default":

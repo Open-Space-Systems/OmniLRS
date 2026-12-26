@@ -235,6 +235,16 @@ class ROS2_SimulationManager:
         if _env_bool("OMNILRS_TERRAIN_GT_PROBE", False):
             from src.environments_wrappers.ros2.terrain_gt_probe import TerrainGTProbe
             self.terrain_gt_probe = TerrainGTProbe(self.ROSLabManager.LC)
+        self.viewport_follow = None
+        if _env_bool("OMNILRS_VIEWPORT_FOLLOW", False):
+            # Capture-only (GUI demo recordings): moves the viewport camera, nothing else.
+            from src.environments_wrappers.ros2.viewport_follow import ViewportFollow
+            self.viewport_follow = ViewportFollow(self.ROSLabManager.LC)
+        self.demo_cameras = None
+        if os.getenv("OMNILRS_DEMO_CAMS", "").strip():
+            # Capture-only (headless demo recordings): extra render cameras, nothing else.
+            from src.environments_wrappers.ros2.demo_camera import DemoCameras
+            self.demo_cameras = DemoCameras(self.ROSLabManager.LC)
         self.timeline.play()
         timed = getattr(self.terrain_gt_probe, "timed_call", lambda name, function, *a, **kw: function(*a, **kw))
         while self.simulation_app.is_running():
@@ -252,6 +262,10 @@ class ROS2_SimulationManager:
                     # does not: warm-up resets otherwise offset GT by ~1.8 s.
                     timed("gt_capture", capture, self.sensor_clock.get_sim_time_monotonic())
                     timed("gt_publish", self.ROSGTMapPublisher.publish_captured_pose)
+                    if self.viewport_follow is not None:
+                        self.viewport_follow.tick()
+                    if self.demo_cameras is not None:
+                        timed("demo_cameras", self.demo_cameras.tick, self.sensor_clock.get_sim_time_monotonic())
                 if self.terrain_gt_probe is not None:
                     timed("capture_tick", self.terrain_gt_probe.tick, self.sensor_clock.get_sim_time_monotonic())
                 # Apply modifications to the lab only once the simulation step is finished
