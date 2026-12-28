@@ -10,7 +10,7 @@ import numpy as np
 import omni.usd
 from isaacsim.core.experimental.utils.semantics import add_labels
 from pxr import Gf, UsdGeom
-from WorldBuilders.pxr_utils import createObject, createXform
+from WorldBuilders.pxr_utils import addCollision, createObject, createXform
 
 
 def castVec3d(data: np.ndarray):
@@ -33,6 +33,8 @@ class CustomInstancer:
         asset_list: list,
         semantic_class: str = None,
         seed: int = 0,
+        add_colliders: bool = False,
+        collider_mode: str = "none",
     ):
         """
         Args:
@@ -50,6 +52,8 @@ class CustomInstancer:
         self.makeCache()
         self.instance_paths = []
         self.semantic_class = semantic_class
+        self.add_colliders = add_colliders
+        self.collider_mode = collider_mode
         self.rng = np.random.default_rng(seed=seed)
 
     def setInstanceParameter(self, position: np.ndarray, orientation: np.ndarray, scale: np.ndarray) -> None:
@@ -104,6 +108,8 @@ class CustomInstancer:
                 True,
             )
             self.instance_paths.append(prim_path)
+            if self.add_colliders:
+                addCollision(self.stage, prim.GetPath(), mode=self.collider_mode)
             if self.semantic_classes[i] is not None:
                 add_labels(prim, labels=[self.semantic_classes[i]], taxonomy="class")
         self.flag = True

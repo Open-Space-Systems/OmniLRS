@@ -10,6 +10,9 @@ lunaryard_settings:
   lab_length: 40.0
   lab_width: 40.0
   resolution: 0.02
+  # Upstream v4 adds invisible collider walls at the yard edge. The navigation LiDAR ray-casts colliders,
+  # so walls would give SLAM features that the world does not have: keep them off.
+  boundary_walls_enabled: False
   coordinates:
     latitude: 46.8
     longitude: -26.3
@@ -42,8 +45,15 @@ rocks_settings:
     medium_rocks:
       seed: ${....seed}
       collections: ["apollo_rocks"] # Where to get the rock models from.
-      use_point_instancer: True # If True, the rocks will be instanced using the PointInstancer.
+      use_point_instancer: False # If True, the rocks will be instanced using the PointInstancer.
                                 # If False, it will use the custom instancer that works for SDG.
+                                # KEEP FALSE: point-instanced rocks are NOT reliably visible to the
+                                # RTX LiDAR / scene (re-confirmed 2026-06-04 — setting True silently
+                                # removed the rocks from every "rocks-on" run since 2026-06-03; the
+                                # Phase 2 notes already warned about this).
+      class: rock
+      add_colliders: True
+      collider_mode: convexHull
       requests: # A list of request used to distribute the rocks.
         req_pos_xy: # The name does not matter.
           attribute: Position
@@ -56,9 +66,21 @@ rocks_settings:
           sampler:
             name: ThomasCluster
             randomization_space: 2
-            lambda_parent: 0.15
-            lambda_daughter: 20
-            sigma: 1.5
+            # lambda_parent: 0.015 (demo4 value, ~48 rocks). NOTE: a bump to 0.018 (~58) in demo5
+            # coincided with 208 precheck path_unknown_fraction rejections (more rocks -> more LiDAR
+            # occlusion shadows -> more unknown cells along paths -> rover budget-exhausted at 1 goal).
+            # Reverted to isolate the BEV slope-correction (only delta from the working demo4). If 0.015
+            # + slope-correction navigates cleanly, re-bump density carefully (occlusion is the limiter).
+            lambda_parent: 0.015
+            # lambda_daughter 5 -> 2 (2026-06-15, demo tuning v2): 5 rocks/cluster x ~32 clusters
+            # (~160 total) was too many AND too clustered -- the dense field walled off the spawn
+            # (reachability collapsed -> rover never moved). 2/cluster thins it and turns the clumps
+            # into loose pairs: navigable lanes + still enough features for stable SLAM.
+            lambda_daughter: 2
+            # sigma 1.2 -> 3.0 (2026-06-15): spreads each cluster's rocks so they scatter rather
+            # than pack into impassable blobs; combined with fewer daughters this gives a sparse,
+            # uniformly-distributed field (GICP features everywhere -> no feature-poor pockets).
+            sigma: 3.0
             seed: ${.......seed}
 
         req_pos_z:
@@ -95,8 +117,28 @@ rocks_settings:
           axes: ["xyz"]
           layer:
             name: Line
-            xmin: 1.0
-            xmax: 2.0
+            # scale 6-10 -> 7-11 (demo tuning v3): shift the whole size distribution up slightly so
+            # rocks are clearly visible/detectable. The lifted FLOOR (7) keeps the smallest well
+            # above BEV detection (obstacle_height), which also lets us raise obstacle_height to
+            # suppress grazing-ring false obstacles without dropping real rocks. (v2 was 6-10; the
+            # original 4-10 produced sub-detectable ~9 cm rocks the rover wedged on.)
+            # floor 7 -> 9 (2026-06-18): diagnosis showed the seed-7 wedge rock sits on a real ~7deg
+            # terrain mound and is only ~0.14m PROUD of its local ground -> marginal vs the gate AND the
+            # rover's ~0.11m clearance. The smallest (scale ~7) rocks embedded on mounds are the wedge
+            # culprits. Raising the floor to 9 makes the smallest rocks stand clearly prouder of the mound
+            # so they clear the (lowered 0.08) detection gate AND are clearly must-avoid. xmax unchanged.
+            # 9 -> 8 (2026-06-18): floor 9 fixed the wedging (explore 0/3->2/3) but over-constrained nav
+            # (seed-411 walled at spawn -> no_candidates; seed-42 MPPI fails + sample_return home 1.09m).
+            # 8 is a gentler bump -- still prouder than the original 7 so the marginal wedge rock clears
+            # the 0.08 gate, but smaller rocks/corridors than 9 to recover navigability.
+            # DIAGNOSED (2026-06-18, tools/diagnose_spawn_obstacles.py): at floor 9 the seed-411 spawn
+            # obstacles are 90% REAL rocks (200/222 on the GT map, not false ground), and reachable_cells
+            # collapses to 3051 / 18-of-52 mission cells -> the tight spawn pocket is physically sealed by
+            # the bigger floor-9 rocks. Exploration reachability uses RAW BEV rock cells (mapper inflation
+            # is 0), so lowering inflation can't reopen it. => floor 8 is the right compromise (411 reaches
+            # 0.73, seed-7 wedging still fixed). Reverted to 8.
+            xmin: 8.0
+            xmax: 11.0
           sampler:
             name: Uniform
             randomization_space: 1
@@ -130,7 +172,7 @@ terrain_manager:
       min_elevation: -0.5
       z_scale: 0.8
       seed: ${....seed}
-
+    
     deformation_engine:
       enable: False
       delay: 2.0
@@ -144,7 +186,7 @@ terrain_manager:
         x_deform_offset: 0.0
         y_deform_offset: 0.0
         deform_decay_ratio: 0.01
-      boundary_distribution:
+      boundary_distribution: 
         distribution: trapezoidal
         angle_of_repose: 1.047 #pi/3
       depth_distribution:
@@ -156,8 +198,8 @@ terrain_manager:
         mean_slope: -0.00046
         mean_intercept: -0.0013
 
-    is_yard: False
-    is_lab: True
+    is_yard: True
+    is_lab: False
 
   root_path: /Lunaryard
   texture_path: /Lunaryard/Looks/Basalt
@@ -169,7 +211,6 @@ terrain_manager:
   sim_width: ${..lunaryard_settings.lab_width}
   resolution: ${..lunaryard_settings.resolution}
 
-
-# The robot comes from a robot yaml (cfg/robot): run.py environment=... robot=...
+# The robot comes from a robot yaml (cfg/robot): run.py environment=... robot=astrobot
 robots_settings:
   robots_root: "/Robots"

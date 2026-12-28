@@ -90,6 +90,8 @@ class RendererConf:
     multi_gpu: bool = True
     active_gpu: int = None
     tbn_frame_mode: int = 0
+    disable_viewport_updates: bool = False
+    path_stat_cache_enabled: bool = True
 
     def __post_init__(self):
         assert type(self.samples_per_pixel_per_frame) is int, "samples_per_pixel_per_frame must be an integer"

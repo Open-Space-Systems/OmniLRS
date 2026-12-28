@@ -3,6 +3,7 @@ __maintainer__ = "Louis Burtz"
 __email__ = "ljburtz@jaops.com"
 
 from typing import List, Tuple
+import os
 
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
@@ -24,7 +25,11 @@ class ROS_RobotManager(Node):
         self.create_subscription(PoseStamped, "/OmniLRS/Robots/Teleport", self.teleport_robot, 1)
         self.create_subscription(String, "/OmniLRS/Robots/Reset", self.reset_robot, 1)
 
-        self.domain_id = 0
+        try:
+            self.domain_id = int(os.getenv("ROS_DOMAIN_ID", "177"))
+        except ValueError:
+            self.get_logger().warning("Invalid ROS_DOMAIN_ID value; using fallback 177")
+            self.domain_id = 177
         self.modifications: List[Tuple[callable, dict]] = []
 
     def reset(self) -> None:

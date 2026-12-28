@@ -1,0 +1,52 @@
+{
+  "schema": "selected_lidar_rtx_v1",
+  "status": "candidate_not_navigation_qualified",
+  "note": "RTX counterpart of selected_lidar_optical.json: same 32 elevations, 0.18 deg columns, 10 Hz, same origin. The RTX LiDAR sweeps during the scan (per-point times) and traces render geometry, not colliders.",
+  "base_config": "Example_Rotary",
+  "elevation_bands_deg": [
+    [
+      10.0,
+      0.0,
+      5
+    ],
+    [
+      -2.0,
+      -30.0,
+      20
+    ],
+    [
+      -35.0,
+      -60.0,
+      7
+    ]
+  ],
+  "horizontal_columns": 2000,
+  "rotation_hz": 10,
+  "min_range_m": 0.5,
+  "max_range_m": 100.0,
+  "max_returns": 1,
+  "noise_level": "ideal",
+  "noise_levels": {
+    "ideal": {
+      "rangeAccuracyM": 0.0,
+      "rangeResolutionM": 0.001,
+      "azimuthErrorStd": 0.0,
+      "elevationErrorStd": 0.0
+    },
+    "nominal": {
+      "rangeAccuracyM": 0.07,
+      "rangeResolutionM": 0.004,
+      "azimuthErrorStd": 0.01,
+      "elevationErrorStd": 0.01
+    },
+    "harsh": {
+      "rangeAccuracyM": 0.21,
+      "rangeResolutionM": 0.004,
+      "azimuthErrorStd": 0.03,
+      "elevationErrorStd": 0.03
+    }
+  },
+  "noise_note": "Measured on Isaac Sim 6.2 (rtx_lidar_check.py, wall at 3.75 m): range noise std = 0.143 x rangeAccuracyM (0.02 -> 2.9 mm, 0.10 -> 14.2 mm); rangeResolutionM quantises; the angle errors are in degrees, one sigma. nominal = 10 mm range std (as astrobot_sim_lite), harsh = 30 mm.",
+  "crop_note": "The crop box and range limits are applied by the rtx_lidar_driver node (astrobot_lidar_driver, parameters crop_min / crop_max / min_range / max_range), not in the simulator.",
+  "noise_level_note": "Default ideal: the 0.1 terrain does not tolerate range noise (seed 42 on Isaac Sim 6.2: nominal gives 3,700 known cells and no goals, ideal passes with 28,758). Use nominal or harsh for SLAM recordings (OMNILRS_RTX_LIDAR_NOISE) until the 0.2 terrain carries a noise model."
+}

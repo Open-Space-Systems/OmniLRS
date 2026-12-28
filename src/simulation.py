@@ -101,6 +101,9 @@ class Simulation:
     def get_physics_dt(self) -> float:
         return self._scene.get_dt()
 
+    def get_rendering_dt(self) -> float:
+        return self._rendering_dt
+
     def is_playing(self) -> bool:
         return self._timeline.is_playing()
 

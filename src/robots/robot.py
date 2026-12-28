@@ -4,11 +4,13 @@ __email__ = "ljburtz@jaops.com"
 
 import math
 import os
+import warnings
 from typing import Dict, List, Optional, Tuple
 
 import isaacsim.core.experimental.utils.prim as prim_utils
 import isaacsim.core.experimental.utils.xform as xform_utils
 import numpy as np
+import omni.graph.core as og
 import omni.usd
 from isaacsim.core.experimental.prims import RigidPrim
 
@@ -82,6 +84,8 @@ class RobotManager:
             self.robot_parameters.drive,
             self.robot_parameters.pos_relative_to_prim,
             self.robot_parameters.solar_panel_joint,
+            self.robot_parameters.sensor_settings,
+            self.robot_parameters.controller_settings,
         )
         self.add_RRG(
             self.robot_parameters.robot_name,
@@ -115,6 +119,8 @@ class RobotManager:
             self.robot_parameters.drive,
             self.robot_parameters.pos_relative_to_prim,
             self.robot_parameters.solar_panel_joint,
+            self.robot_parameters.sensor_settings,
+            self.robot_parameters.controller_settings,
         )
         self.add_RRG(
             self.robot_parameters.robot_name,
@@ -136,6 +142,8 @@ class RobotManager:
         drive: DriveConf | None = None,
         pos_relative_to_prim: str = "",
         solar_panel_joint: str = None,
+        sensor_settings=None,
+        controller_settings=None,
     ) -> None:
         """
         Add a robot to the scene.
@@ -164,6 +172,8 @@ class RobotManager:
             drive=drive,
             pos_relative_to_prim=pos_relative_to_prim,
             solar_panel_joint=solar_panel_joint,
+            sensor_settings=sensor_settings,
+            controller_settings=controller_settings,
         )
         self.robot.load(p, q)
 
@@ -229,6 +239,8 @@ class Robot:
         drive: DriveConf | None = None,
         pos_relative_to_prim: str = "",
         solar_panel_joint: str = None,
+        sensor_settings=None,
+        controller_settings=None,
     ) -> None:
         """
         Args:
@@ -269,6 +281,9 @@ class Robot:
         self._imu_sensor: Optional[IMUSensor] = None
         self._imu_sensor_path: str = imu_sensor_path
         self._solar_panel_joint = solar_panel_joint
+        # Optional runtime tuning of the graphs of a ROS 2 robot USD (robot yaml sensor_settings / controller_settings)
+        self.sensor_settings = sensor_settings
+        self.controller_settings = controller_settings
         self._setup_subsystems_handler(pos_relative_to_prim)
 
     def _setup_subsystems_handler(self, pos_relative_to_prim):
@@ -301,6 +316,306 @@ class Robot:
             if self.is_ROS2:
                 prim.GetAttribute("graph:variable:Context").Set(self.domain_id)
 
+    def _find_descendants_by_name(self, names: List[str]) -> Dict[str, Usd.Prim]:
+        """
+        Finds named prims under the robot root.
+        """
+
+        found = {}
+        root_prim = self.stage.GetPrimAtPath(self.robot_path)
+        if not root_prim:
+            return found
+
+        for prim in Usd.PrimRange(root_prim):
+            name = prim.GetName()
+            if name in names and name not in found:
+                found[name] = prim
+        return found
+
+    def _find_first_descendant_of_type(self, type_name: str) -> Usd.Prim:
+        """
+        Finds the first prim of the requested type under the robot root.
+        """
+
+        root_prim = self.stage.GetPrimAtPath(self.robot_path)
+        if not root_prim:
+            return Usd.Prim()
+
+        for prim in Usd.PrimRange(root_prim):
+            if prim.GetTypeName() == type_name:
+                return prim
+        return Usd.Prim()
+
+    def _set_attr_if_present(self, prim: Usd.Prim, attr_name: str, value) -> bool:
+        """
+        Sets an attribute when it exists on a prim.
+        """
+
+        if not prim:
+            return False
+
+        attr = prim.GetAttribute(attr_name)
+        if not attr:
+            return False
+
+        attr.Set(value)
+        return True
+
+    def configure_sensor_streams(self) -> None:
+        """
+        Applies optional runtime sensor tuning for remote operation.
+        """
+
+        if self.sensor_settings is None:
+            return
+
+        settings = self.sensor_settings
+        camera_nodes = self._find_descendants_by_name(
+            [
+                "ros2_camera_helper_01",
+                "ros2_camera_helper_02",
+                "ros2_camera_info_helper",
+                "ros2_camera_info_helper_01",
+            ]
+        )
+
+        if settings.camera_frame_skip_count is not None:
+            for node_name in ("ros2_camera_helper_01", "ros2_camera_info_helper"):
+                self._set_attr_if_present(
+                    camera_nodes.get(node_name),
+                    "inputs:frameSkipCount",
+                    int(settings.camera_frame_skip_count),
+                )
+
+        if settings.depth_frame_skip_count is not None:
+            for node_name in ("ros2_camera_helper_02", "ros2_camera_info_helper_01"):
+                self._set_attr_if_present(
+                    camera_nodes.get(node_name),
+                    "inputs:frameSkipCount",
+                    int(settings.depth_frame_skip_count),
+                )
+
+        lidar_prim = self._find_first_descendant_of_type("Lidar")
+
+        lidar_attr_values = {
+            "horizontalResolution": getattr(settings, "lidar_horizontal_resolution_deg", None),
+            "maxRange": getattr(settings, "lidar_max_range_m", None),
+            "minRange": getattr(settings, "lidar_min_range_m", None),
+            "verticalFov": getattr(settings, "lidar_vertical_fov_deg", None),
+            "verticalResolution": getattr(settings, "lidar_vertical_resolution_deg", None),
+        }
+        applied_lidar_attrs = {}
+        for attr_name, value in lidar_attr_values.items():
+            if value is not None and self._set_attr_if_present(lidar_prim, attr_name, float(value)):
+                applied_lidar_attrs[attr_name] = float(value)
+        if applied_lidar_attrs:
+            print(f"applied lidar geometry settings for {self.robot_path}: {applied_lidar_attrs}")
+
+        if settings.lidar_rotation_rate_hz is not None:
+            self._set_attr_if_present(lidar_prim, "rotationRate", float(settings.lidar_rotation_rate_hz))
+
+    def configure_drive_controller(self) -> None:
+        """
+        Applies optional runtime tuning to the robot differential controller graph.
+        """
+
+        array_names_prim = self.stage.GetPrimAtPath(
+            os.path.join(self.robot_path, "Graphs", "differential_controller", "ArrayNames")
+        )
+        array_name_defaults = {
+            "inputs:input0": "front_left_wheel",
+            "inputs:input1": "front_right_wheel",
+            "inputs:input2": "rear_left_wheel",
+            "inputs:input3": "rear_right_wheel",
+        }
+        repaired_array_names = {}
+        if array_names_prim:
+            for attr_name, expected_value in array_name_defaults.items():
+                attr = array_names_prim.GetAttribute(attr_name)
+                current_value = attr.Get() if attr else None
+                if current_value in (None, "") and self._set_attr_if_present(array_names_prim, attr_name, expected_value):
+                    repaired_array_names[attr_name] = expected_value
+        if repaired_array_names:
+            print(f"repaired drive controller joint names for {self.robot_path}: {repaired_array_names}")
+
+        if self.controller_settings is None:
+            return
+
+        controller_prim = self.stage.GetPrimAtPath(
+            os.path.join(self.robot_path, "Graphs", "differential_controller", "differential_controller")
+        )
+        if not controller_prim:
+            warnings.warn(f"differential controller prim not found for {self.robot_path}")
+            return
+
+        settings = self.controller_settings
+        attr_values = {
+            "inputs:maxAcceleration": getattr(settings, "max_acceleration", None),
+            "inputs:maxAngularAcceleration": getattr(settings, "max_angular_acceleration", None),
+            "inputs:maxAngularSpeed": getattr(settings, "max_angular_speed", None),
+            "inputs:maxDeceleration": getattr(settings, "max_deceleration", None),
+            "inputs:maxLinearSpeed": getattr(settings, "max_linear_speed", None),
+            "inputs:maxWheelSpeed": getattr(settings, "max_wheel_speed", None),
+        }
+        applied = {}
+        for attr_name, value in attr_values.items():
+            if value is not None:
+                if self._set_attr_if_present(controller_prim, attr_name, float(value)):
+                    applied[attr_name] = float(value)
+        if applied:
+            print(f"applied drive controller settings for {self.robot_path}: {applied}")
+
+        wheel_stiffness = getattr(settings, "wheel_drive_stiffness", None)
+        wheel_damping = getattr(settings, "wheel_drive_damping", None)
+        if wheel_stiffness is None and wheel_damping is None:
+            return
+
+        wheel_joint_updates = {}
+        root_prim = self.stage.GetPrimAtPath(self.robot_path)
+        if not root_prim:
+            return
+        for prim in Usd.PrimRange(root_prim):
+            if prim.GetTypeName() != "PhysicsRevoluteJoint":
+                continue
+            if "wheel" not in prim.GetName():
+                continue
+            if wheel_stiffness is not None and self._set_attr_if_present(
+                prim, "drive:angular:physics:stiffness", float(wheel_stiffness)
+            ):
+                wheel_joint_updates.setdefault(prim.GetPath().pathString, {})["stiffness"] = float(wheel_stiffness)
+            if wheel_damping is not None and self._set_attr_if_present(
+                prim, "drive:angular:physics:damping", float(wheel_damping)
+            ):
+                wheel_joint_updates.setdefault(prim.GetPath().pathString, {})["damping"] = float(wheel_damping)
+        if wheel_joint_updates:
+            print(f"applied wheel drive settings for {self.robot_path}: {wheel_joint_updates}")
+
+    def get_root_rigid_body_path(self) -> None:
+        """
+        Get the root rigid body path of the robot.
+        """
+
+        art = self.dc.get_articulation(self.robot_path)
+        self.root_body_id = self.dc.get_articulation_root_body(art)
+
+    def configure_ros_topic_names(self) -> None:
+        """
+        Normalizes ROS topic names in imported USD graphs.
+
+        OmniLRS robot USDs expose ROS helper topic names as graph attributes.
+        Topic expansion via the graph-level Namespace variable is not applied
+        consistently by imported Isaac ROS helper graphs, so write fully
+        qualified names for robot topics here.
+        """
+
+        if not self.is_ROS2:
+            return
+
+        topic_updates = {}
+        root_prim = self.stage.GetPrimAtPath(self.robot_path)
+        if not root_prim:
+            return
+        robot_namespace = self.robot_name if self.robot_name.startswith("/") else f"/{self.robot_name}"
+
+        for prim in Usd.PrimRange(root_prim):
+            prim_path = prim.GetPath().pathString.lower()
+            for attr in prim.GetAttributes():
+                attr_name = attr.GetName()
+                try:
+                    current_value = attr.Get()
+                except Exception:
+                    continue
+                is_topic_attr = "topic" in attr_name.lower()
+                is_imu_topic_value = "ros2_publish_imu" in prim_path and str(current_value).strip("/") == "imu"
+                is_cmd_vel_topic_value = (
+                    "subscribe_twist" in prim_path and str(current_value).strip("/") == "cmd_vel"
+                )
+                is_topic_attr = is_topic_attr or is_imu_topic_value or is_cmd_vel_topic_value
+                if not is_topic_attr:
+                    continue
+                if not isinstance(current_value, str):
+                    continue
+
+                context = f"{prim_path} {attr_name.lower()} {current_value.lower()}"
+                normalized_value = current_value.strip("/")
+                if "tfrobot" in context:
+                    normalized_value = "/tf"
+                elif "pointcloud" in context or "pcl" in context or "lidar" in context:
+                    normalized_value = "lidar_0/pointcloud/raw"
+                elif "cmd_vel" in context or "twist" in context:
+                    normalized_value = "cmd_vel"
+                elif "odom" in context:
+                    normalized_value = "odom"
+                elif "imu" in context:
+                    normalized_value = "imu"
+                elif "camera_info" in context or "rgb_info" in context:
+                    normalized_value = "camera_0/camera_info"
+                elif "depth" in context:
+                    normalized_value = "camera_0/depth/image_raw"
+                elif "rgb" in context or "image" in context or "camera" in context:
+                    normalized_value = "camera_0/image_raw"
+
+                if normalized_value != "/tf":
+                    normalized_value = f"{robot_namespace}/{normalized_value.lstrip('/')}"
+
+                if normalized_value != current_value:
+                    attr.Set(normalized_value)
+                    topic_updates[f"{prim.GetPath().pathString}:{attr_name}"] = normalized_value
+
+        # The IMU helper topic is stored as an OmniGraph input in some USDs and
+        # may not appear as a normal USD "topic" attribute during traversal.
+        imu_topic = f"{robot_namespace}/imu"
+        self._set_graph_input_topic(
+            f"{self.robot_path}/Graphs/ROS_Camera/ros2_publish_imu", imu_topic, topic_updates
+        )
+
+        cmd_vel_topic = f"{robot_namespace}/cmd_vel"
+        for cmd_prim_path in (
+            f"{self.robot_path}/Graphs/differential_controller/ros2_subscribe_twist",
+            f"{self.robot_path}/Graphs/Differential_Controller/ros2_subscribe_twist",
+            f"{self.robot_path}/Graphs/ROS_DifferentialController/ros2_subscribe_twist",
+        ):
+            if self._set_graph_input_topic(cmd_prim_path, cmd_vel_topic, topic_updates):
+                break
+
+        if topic_updates:
+            print(f"normalized ROS topic names for {self.robot_path}: {topic_updates}")
+
+    def _set_graph_input_topic(self, prim_path: str, topic: str, topic_updates: Dict[str, str]) -> bool:
+        attr_name = "inputs:topicName"
+        attr_path = f"{prim_path}.{attr_name}"
+        prim = self.stage.GetPrimAtPath(prim_path)
+        errors = []
+
+        try:
+            attr = self.stage.GetAttributeAtPath(attr_path)
+            if attr:
+                attr.Set(topic)
+                topic_updates[attr_path] = topic
+                return True
+        except Exception as exc:
+            errors.append(f"stage attr: {exc}")
+
+        try:
+            if prim:
+                attr = prim.GetAttribute(attr_name)
+                if attr:
+                    attr.Set(topic)
+                    topic_updates[attr_path] = topic
+                    return True
+        except Exception as exc:
+            errors.append(f"prim attr: {exc}")
+
+        try:
+            og.Controller.set(og.Controller.attribute(attr_path), topic)
+            topic_updates[attr_path] = topic
+            return True
+        except Exception as exc:
+            errors.append(f"omnigraph: {exc}")
+
+        print(f"failed to set ROS topic input {attr_path} -> {topic}: {errors}")
+        return False
+
     def load(self, position: np.ndarray, orientation: np.ndarray) -> None:
         """
         Load the robot in the scene, and automatically edit its graphs.
@@ -321,6 +636,9 @@ class Robot:
             rotation=Gf.Quatd(*np.asarray(orientation, dtype=np.float64)),
         )
         self.edit_graphs()
+        self.configure_sensor_streams()
+        self.configure_drive_controller()
+        self.configure_ros_topic_names()
         self._initialize_cameras()
 
     def is_articulation_api_ready(self) -> bool:

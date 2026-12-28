@@ -3,7 +3,9 @@ __maintainer__ = "Louis Burtz"
 __email__ = "ljburtz@jaops.com"
 
 import os
-from typing import Dict
+from typing import Dict, Tuple
+
+import numpy as np
 
 from src.configurations.environments import LunaryardConf
 from src.configurations.procedural_terrain_confs import TerrainManagerConf
@@ -107,6 +109,58 @@ class LunaryardController(BaseEnv, StellarEngineEnvMixin, TerrainControlMixin):
 
         if self.MCM:
             self.MCM.spawn(get_height_func=self.get_terrain_height)
+
+    # ==============================================================================
+    # Ground truth (evaluation only)
+    # ==============================================================================
+
+    def get_gt_terrain_data(self) -> dict:
+        """
+        Returns the simulator-owned terrain data required to build a GT map.
+        """
+
+        return {
+            "dem": self.dem,
+            "mask": self.mask,
+            "resolution": float(self.T._grid_size),
+            "origin": (float(self.T._mesh_pos[0]), float(self.T._mesh_pos[1])),
+            "stage_roots": (self.scene_name,),
+            "excluded_paths": (f"{self.T._root_path}/Terrain",),
+            "x_axis": 1,
+            "y_axis": 0,
+            "flip_x": False,
+            "flip_y": True,
+        }
+
+    def get_gt_robot_world_pose(self, robot_name: str = None) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Returns the world pose of the robot: position (x, y, z), orientation (x, y, z, w).
+        """
+
+        snapshot = self.get_gt_robot_pose_snapshot(robot_name)
+        if snapshot is None:
+            raise RuntimeError("No physics-step pose snapshot available yet")
+        _, position, orientation = snapshot
+        return np.asarray(position, dtype=float), np.asarray(orientation, dtype=float)
+
+    def capture_gt_robot_poses(self, stamp: float) -> None:
+        """Called only on the simulation thread after stepping, never from ROS callbacks."""
+        robot = self.robotManager.robot if self.robotManager is not None else None
+        if robot is None or not robot.is_articulation_api_ready():
+            return
+        position, orientation = robot.get_pose()
+        key = robot.robot_name if robot.robot_name.startswith("/") else f"/{robot.robot_name}"
+        # Atomic reference replacement; readers keep an immutable coherent sample.
+        self._gt_pose_snapshots = {
+            key: (float(stamp), tuple(float(v) for v in position), tuple(float(v) for v in orientation))
+        }
+
+    def get_gt_robot_pose_snapshot(self, robot_name: str = None):
+        snapshots = getattr(self, "_gt_pose_snapshots", {})
+        if robot_name is None:
+            return next(iter(snapshots.values()), None)
+        key = robot_name if robot_name.startswith("/") else f"/{robot_name}"
+        return snapshots.get(key)
 
     def switch_terrain(self, flag: int = -1) -> None:
         """Create walls on the initial terrain load, or resize them when terrain is replaced."""

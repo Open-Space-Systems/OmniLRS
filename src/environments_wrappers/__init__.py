@@ -134,7 +134,31 @@ def startSim(cfg: dict):
     renderer_cfg = cfg["rendering"]["renderer"]
     launch_config = renderer_cfg.__dict__.copy()
     tbn_frame_mode = launch_config.pop("tbn_frame_mode")
+    disable_viewport_updates = launch_config["disable_viewport_updates"]  # a SimulationApp launch option
+    if not launch_config.pop("path_stat_cache_enabled"):
+        # Kit's import-stat cache retains exception tracebacks from missing paths (opt-in experiment).
+        launch_config["extra_args"] = ["--/app/extensions/pathStatCacheEnabled=false"]
+    capture_size = os.getenv("OMNILRS_GUI_CAPTURE_SIZE", "")
+    if capture_size and not renderer_cfg.headless:
+        # Demo capture only: a bare viewport window of the requested size.
+        width, height = (int(v) for v in capture_size.lower().split("x"))
+        launch_config.update(width=width, height=height, window_width=width, window_height=height, hide_ui=True)
+    if (os.getenv("OMNILRS_RTX_PROBE", "false").lower() == "true" or os.getenv("OMNILRS_NAV_LIDAR", "physx") == "rtx"
+            or os.getenv("OMNILRS_RTX_LIDAR_SHADOW", "false").lower() == "true"):
+        # An RTX LiDAR on a moving robot needs the motion BVH (Isaac warns that its point cloud is wrong without).
+        launch_config["enable_motion_bvh"] = True
     simulation_app = SimulationApp_wait(launch_config)
+    if disable_viewport_updates:
+        from omni.kit.viewport.utility import get_active_viewport
+
+        viewport = get_active_viewport()
+        if viewport is not None and viewport.updates_enabled:
+            raise RuntimeError("requested headless viewport disabling did not take effect")
+        print(
+            f"VIEWPORT_UPDATE_AUDIT headless={renderer_cfg.headless} active_viewport={viewport is not None} "
+            "updates_enabled=False",
+            flush=True,
+        )
     _enable_required_extensions()
     set_tbn_frame_mode(tbn_frame_mode)
     set_lens_flares(cfg)

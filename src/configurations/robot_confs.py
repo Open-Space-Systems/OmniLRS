@@ -39,6 +39,34 @@ class DriveConf:
 
 
 @dataclass
+class SensorSettings:
+    """Optional runtime tuning of the sensor graphs of a ROS 2 robot USD (Robot.configure_sensor_streams)."""
+
+    camera_frame_skip_count: Optional[int] = None
+    depth_frame_skip_count: Optional[int] = None
+    lidar_horizontal_resolution_deg: Optional[float] = None
+    lidar_max_range_m: Optional[float] = None
+    lidar_min_range_m: Optional[float] = None
+    lidar_rotation_rate_hz: Optional[float] = None
+    lidar_vertical_fov_deg: Optional[float] = None
+    lidar_vertical_resolution_deg: Optional[float] = None
+
+
+@dataclass
+class ControllerSettings:
+    """Optional runtime tuning of the differential controller graph of a ROS 2 robot USD."""
+
+    max_acceleration: Optional[float] = None
+    max_angular_acceleration: Optional[float] = None
+    max_angular_speed: Optional[float] = None
+    max_deceleration: Optional[float] = None
+    max_linear_speed: Optional[float] = None
+    max_wheel_speed: Optional[float] = None
+    wheel_drive_damping: Optional[float] = None
+    wheel_drive_stiffness: Optional[float] = None
+
+
+@dataclass
 class RobotParameters:
     robot_name: str = field(default_factory=str)
     usd_path: str = field(default_factory=str)
@@ -52,6 +80,8 @@ class RobotParameters:
     imu_sensor_path: str = field(default_factory=str)
     drive: Optional[DriveConf] = None  # robot yaml `drive` section; only robots driven by Yamcs commands need it
     solar_panel_joint: str = field(default_factory=str)
+    sensor_settings: Optional[SensorSettings] = None
+    controller_settings: Optional[ControllerSettings] = None
 
     def __post_init__(self):
         self.usd_path = os.path.join(os.getcwd(), self.usd_path)
@@ -59,6 +89,10 @@ class RobotParameters:
         self.camera = parse_cameras(self.camera)
         if isinstance(self.drive, dict):
             self.drive = DriveConf(**self.drive)
+        if self.sensor_settings is not None and not isinstance(self.sensor_settings, SensorSettings):
+            self.sensor_settings = SensorSettings(**self.sensor_settings)
+        if self.controller_settings is not None and not isinstance(self.controller_settings, ControllerSettings):
+            self.controller_settings = ControllerSettings(**self.controller_settings)
 
 
 @dataclass
