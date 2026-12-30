@@ -161,6 +161,15 @@ class DemoCameras:
         root = os.getenv("OMNILRS_DEMO_CAMS_DIR") or os.path.join(os.getenv("OMNILRS_RUN_DIR", "/tmp"), "demo_cams")
         stage = omni.usd.get_context().get_stage()
         self._cams = [_Cam(spec, stage, root) for spec in specs]
+        # Capture only: renderer settings for the video, a JSON object of carb setting -> value.
+        extra = os.getenv("OMNILRS_RENDER_SETTINGS", "").strip()
+        if extra:
+            import carb.settings
+
+            settings = carb.settings.get_settings()
+            for key, value in json.loads(extra).items():
+                settings.set(key, value)
+                print(f"DEMO_CAM render setting {key} = {settings.get(key)}", flush=True)
 
     def tick(self, sim_t):
         snapshot = self._lc.get_gt_robot_pose_snapshot()
